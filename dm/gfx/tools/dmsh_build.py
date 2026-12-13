@@ -28,9 +28,16 @@ XLATE = os.environ.get('XLATE', f'{DM_ROOT}/build/gfx/dmsh_xlate/dmsh_xlate')
 FACTS = dmsh_facts.load()
 if not FACTS: sys.exit('【红】没有作答表 nvn/shader_facts.tsv（随仓库；维护者用 dmsh_facts.py --freeze 重出）')
 IOSOUT = os.environ.get('IOSOUT')   # 设了就同时出 iOS 版（iphoneos metallib + 反射）到该目录 | if set, also build the iOS version (iphoneos metallib + reflection) into that directory
+def ensure_dir(d):
+    """Create d; an existing one counts as done. On a network share (Windows client on Samba), when threads create the same directory at
+    once, the losers' mkdir says it exists and the follow-up isdir can still read the client's cached "not found", so
+    os.makedirs(exist_ok=True) raises FileExistsError (S2Arm #2665). Let it through: if d really is not a directory, the write right after fails with the real error."""
+    try: os.makedirs(d, exist_ok=True)
+    except FileExistsError: pass
+
 if IOSOUT:
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../ios/tools')); import ios_metal
-    IOSOUT = os.path.join(IOSOUT, 'b-' + CHAIN); os.makedirs(IOSOUT, exist_ok=True)
+    IOSOUT = os.path.join(IOSOUT, 'b-' + CHAIN); ensure_dir(IOSOUT)
 MAIN = os.environ.get('MAIN', f'{DM_ROOT}/data/switch/3.3.94012/Update/ExeFS/main')
 MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../nvn/shader_map.tsv')
 BF_WANT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../nvn/bf_want.tsv')
@@ -47,7 +54,7 @@ def records(d):
     return [d[x:(r[k + 1] if k + 1 < len(r) else len(d))] for k, x in enumerate(r)]
 
 def clone(src, dst):
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    ensure_dir(os.path.dirname(dst))
     tmp = dst + '.tmp-' + str(os.getpid()) + '-' + str(threading.get_ident())
     r = subprocess.run(['cp', '-c', src, tmp], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
     if r.returncode:
@@ -55,7 +62,7 @@ def clone(src, dst):
     os.replace(tmp, dst)
 
 def atomic_json(path, value):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ensure_dir(os.path.dirname(path))
     tmp = path + '.tmp-' + str(os.getpid()) + '-' + str(threading.get_ident())
     with open(tmp, 'w') as f: json.dump(value, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
@@ -133,7 +140,7 @@ def publish_cache(key, digest, rule_fp, code_fp):
     if not found: return
     root, files = found
     for label, names in files.items():
-        d = os.path.join(root, label); os.makedirs(d, exist_ok=True)
+        d = os.path.join(root, label); ensure_dir(d)
         for name in names: clone(os.path.join(out if label == 'mac' else IOSOUT, name), os.path.join(d, name))
         for name in names:
             if name.endswith('.json'):
@@ -165,7 +172,7 @@ def bf_cache_restore(key, digest, fmeta, fmsl):
     return True
 
 def bf_cache_publish(digest, fmsl, maclib, ioslib, fmeta):
-    root = bf_cache_root(digest); os.makedirs(root, exist_ok=True)
+    root = bf_cache_root(digest); ensure_dir(root)
     clone(fmsl, os.path.join(root, 'metal'))
     clone(maclib, os.path.join(root, 'mac.metallib'))
     if IOSOUT: clone(ioslib, os.path.join(root, 'ios.metallib'))
@@ -235,6 +242,14 @@ for ln in open(MAP):
 for ln in open(MAP + '.conflicts.tsv'):
     c = ln.rstrip('\n').split('\t')
     if len(c) > 1 and not ln.startswith('#') and not ln.startswith('dm_') and c[0] in pc_of: pc_of[c[0]] = c[1]
+
+def main_at(mi, o, key):
+    """映射表登记的是 1.0.34 的偏移；别的版本（1.0.35 起 rodata 整体后移）按控制段哈希 = 键在映像里重新找
+    | the table records 1.0.34 offsets; for other versions find the control segment whose hash equals the key"""
+    if hashlib.sha256(mi[o:o + 0x880]).hexdigest()[:16] == key: return o
+    hits = [m.start() for m in re.finditer(re.escape(bytes.fromhex('34127698')), mi) if hashlib.sha256(mi[m.start():m.start() + 0x880]).hexdigest()[:16] == key]
+    if len(hits) != 1: sys.exit(f'【红】main 映像里找到控制段哈希 {key} 的位置 {len(hits)} 处（要 1 处；MAIN={MAIN}）')
+    return hits[0]
 
 def main_rec(mi, o):
     """内嵌着色器 → 与包内记录同布局的字节：包内记录 +0x38 起是代码区（0x30 头 + SPH + 指令，标记 78563412），紧接控制段（34127698）；
@@ -417,7 +432,7 @@ def finish(key, w, j, c1):
 
 keys = sorted(want) if want else sorted(loc)
 NJ = int(os.environ.get('J', '8'))
-os.makedirs(out, exist_ok=True)
+ensure_dir(out)
 w = tempfile.mkdtemp(prefix='dmsh_', dir=os.environ.get('WORK'))
 packs, jobs, c1s = {}, {}, {}
 digests, rule_fps, cache_reasons, cache_hits = {}, {}, {}, set()
@@ -429,7 +444,7 @@ for key in keys:
             try: import nsoimg
             except ImportError as e: sys.exit(f'【红】解 main NSO 要 lz4（{e}）：用 $DM_ROOT/build/cache/dm/venv/bin/python 跑')
             packs['main'] = nsoimg.load(MAIN)
-        rec = main_rec(packs['main'], k)
+        rec = main_rec(packs['main'], main_at(packs['main'], k, key))
         if hashlib.sha256(rec[rec.find(bytes.fromhex('34127698')):][:0x880]).hexdigest()[:16] != key: sys.exit(f'【红】{name} 控制段哈希与映射表键 {key} 不符（MAIN={MAIN}）')
     else:
         if name not in packs: packs[name] = records(open(os.path.join(dm_dir, name), 'rb').read())

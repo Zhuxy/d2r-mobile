@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 只要一个权限：所有文件访问（读玩家放在 Download/S2X/D2R Mobile/data 的游戏资源）。不联网、不要别的权限。 -->
-<!-- Only one permission: all files access (to read the game resources the player puts in Download/S2X/D2R Mobile/data). No network, no other permissions. -->
+<!-- 两个权限：所有文件访问（读玩家放在 Download/S2X/D2R Mobile/data 的游戏资源）；震动（自定义页「高价值物品掉落时震动」，#289，
+     普通权限，装好即有，不弹窗）。不联网、不要别的权限。 -->
+<!-- Two permissions: all files access (to read the game resources the player puts in Download/S2X/D2R Mobile/data); vibration (the Custom
+     page's "Vibrate on valuable drops", #289, a normal permission granted at install with no prompt). No network, no other permissions. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <application
         android:label="@string/dmAndroidName"
@@ -41,5 +44,9 @@
             <meta-data android:name="vivoWidgetVersion" android:value="1" />
             <meta-data android:name="vivo.widget.description" android:resource="@string/dmAndroidWidgetDescription" />
         </receiver>
+        <!-- 暂停菜单「分享诊断日志」的文件只经分享意图上的一次性授权给出去（#216，ShareLogProvider） -->
+        <!-- The pause menu's Share Diagnostics file only goes out through the share intent's one-off grant (#216, ShareLogProvider) -->
+        <provider android:name=".ShareLogProvider" android:authorities="${applicationId}.sharelog"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

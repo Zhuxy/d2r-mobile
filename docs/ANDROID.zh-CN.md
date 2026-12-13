@@ -20,10 +20,11 @@ English: [ANDROID.md](ANDROID.md)
 
 ## 你需要准备的
 
-- 你自己购买的游戏的文件：Switch 版 1.0.34.0（对应 PC 版 3.3.94012）的 `ExeFS` 与 `RomFS`，见 [GAME_FILES.zh-CN.md](GAME_FILES.zh-CN.md)
+- 你自己购买的游戏的文件：Switch 版 1.0.34.0 或 1.0.35.0的 `ExeFS` 与 `RomFS`，见 [GAME_FILES.zh-CN.md](GAME_FILES.zh-CN.md)
 - 这个仓库的源码，**与 APK 是同一个发布版本**（App 会核对，不一致会直说）
-- Python 3.9 以上，以及这几个包：`python3 -m pip install pillow numpy lz4 capstone unicorn`
-- .NET SDK（编着色器翻译工具）：<https://dotnet.microsoft.com/download>
+- Python 3.9 以上，以及这几个包：`python3 -m pip install pillow numpy lz4 capstone`（DEPENDENCIES.md 里的 `unicorn` 只给开发者核对改写代码用，做导入包用不到）
+- .NET SDK（编着色器翻译工具）：<https://dotnet.microsoft.com/download>。**Windows 和 Apple 芯片的 Mac 上可以不装**：从**同一个**发布版本再下载 `D2RMobile-shell-build-input.zip`，用 `--shell` 交给工具（见第一步），它就改用里面预编的翻译工具。
+- `clang`：编界面素材脚本要用的一个小贴图库（Windows 上要装 LLVM 和 Visual Studio 的 C++ 工具）。**用 `--shell` 时同样不用装**（Windows 和 Apple 芯片的 Mac）：工具改用 zip 里预编的库。
 - Vulkan SDK 里的 `spirv-opt`、`spirv-val`、`glslc`：Windows / Linux 装 [LunarG Vulkan SDK](https://vulkan.lunarg.com/)；macOS `brew install spirv-tools shaderc`。`spirv-opt` 要新到支持 `--trim-capabilities`（工具会检查）；安卓 NDK 自带的那份太旧，别让它排在 `PATH` 前面。`glslc` 也可以用安卓 NDK 里的
 - 约 2 GB 磁盘空间：缓存与中间产物约 0.9 GB（放在 `DM_ROOT`，缺省 `~/dm-work`），做出的导入包约 0.7 GB
 
@@ -36,6 +37,14 @@ English: [ANDROID.md](ANDROID.md)
 ```
 python3 dm/tools/d2rm_android.py <游戏文件目录> <输出目录>
 ```
+
+不装 .NET SDK（Windows 或 Apple 芯片的 Mac）时，加上发布页的壳 zip：
+
+```
+python3 dm/tools/d2rm_android.py --shell <D2RMobile-shell-build-input.zip 的路径> <游戏文件目录> <输出目录>
+```
+
+工具只从这个 zip 的 `Tools/` 里取预编的着色器翻译工具和贴图库，所以 .NET SDK 和 clang 都不用装；zip 必须与源码是同一个发布版本（产物代号对不上工具会停下）。
 
 `<游戏文件目录>` 是 Switch 版 3.3.94012 的 `Update` 目录（里面有 `ExeFS` 和 `RomFS`）。它会改写游戏程序（安卓目标）、取出并翻译全部着色器、生成触屏覆盖层与几张数据表，最后写出 `<输出目录>/android/`：
 
@@ -97,9 +106,9 @@ APK 与导入包不是同一版本时，App 会提示「导入包与这版 App �
 两件事都通过游戏文件夹 `Download/S2X/D2R Mobile/`，在 App 启动时生效，所以先把 App 彻底关掉（在最近任务里划掉）：
 
 - **备份**：在游戏文件夹里放一个名为 `export` 的空文件，打开 App。存档会拷到那里的 `save-export/<日期-时间>/`，`export` 文件随后删掉。把这个文件夹拷到稳妥的地方。
-- **恢复，或从别的手机搬过来**：把存档放进游戏文件夹里一个名为 `save-import` 的文件夹，打开 App。这个文件夹可以是某次导出的 `save-export/<日期-时间>/` 改名而来，也可以直接是里面的存档：每个角色一个文件夹，里面是 `<角色名>.d2s` 与配套文件。里面的角色是**加进来**，手机上已有的一样不换：和手机上已有角色同名的不导，游戏设置只在手机上还没有时才导。共享仓库手机上没有就整个拷进来；已经有了就在游戏里**合并**：下次打开储藏箱时，备份里有、手机仓库里没有的物品放进背包（自己拖进仓库；背包满了就腾出位置再开箱继续拿），备份的金币加进共享仓库。普通与专家模式（Hardcore）的共享仓库分开并，各自在下次有这一类角色打开储藏箱时并。同一份备份的共享仓库只并一次；这台手机自己导出的备份导回来时，共享仓库不并（不然金币会再加一遍，备份之后从仓库拿出的物品也会多出一份），从别的手机搬来的才并。导完 `save-import` 改名为 `save-import.done-<日期-时间>`，下次不会再导。
+- **恢复，或从别的手机搬过来**：把存档放进游戏文件夹里一个名为 `save-import` 的文件夹，打开 App。这个文件夹可以是某次导出的 `save-export/<日期-时间>/` 改名而来，也可以直接是里面的存档：每个角色一个文件夹，里面是 `<角色名>.d2s` 与配套文件。里面的角色是**加进来**，手机上已有的一样不换：和手机上已有角色同名的不导，游戏设置只在手机上还没有时才导。共享仓库手机上没有就整个拷进来；已经有了就在游戏里**合并**：下次打开储藏箱时，备份里有、手机仓库里没有的物品放进背包（自己拖进仓库；背包满了就腾出位置再开箱继续拿），备份的金币加进共享仓库。普通与专家模式（Hardcore）的共享仓库分开并，各自在下次有这一类角色打开储藏箱时并。同一份备份的共享仓库只并一次；这台手机自己导出的备份导回来时，共享仓库不并（不然金币会再加一遍，备份之后从仓库拿出的物品也会多出一份），从别的手机搬来的才并。编年史里存的物品在角色文件夹旁边的 `<仓库名>.swvault` 文件里，它跟着共享仓库走：手机上没有就拷进来，已经有了就同样合并，备份里有、手机上没有的编年史物品放进背包。之前导入后编年史里的物品没了的话，把旧导出里的这个文件（普通模式 `ModernSharedStashSoftCoreV2.swvault`，专家模式 `ModernSharedStashHardCoreV2.swvault`）单独放进一个空的 `save-import` 文件夹再打开 App：手机上没有这个文件时会拷进来。极乐世界角色导进来还是极乐世界角色：角色文件夹旁边的极乐世界名单（`sw_elysium.txt`）对导进来的角色照备份设，手机上别的角色不变。导完 `save-import` 改名为 `save-import.done-<日期-时间>`，下次不会再导。
 
-屏幕上会有一条提示说明导了哪些、哪些因为已有而没导。`save-import` 里认不出存档时什么都不改，文件夹改名为 `save-import.rejected-<日期-时间>`。手机上已有的角色想换成另一份，先在游戏里删掉手机上那个再导。
+屏幕上会有一条提示说明导了哪些、哪些因为已有而没导。`save-import` 里认不出存档时什么都不改，文件夹改名为 `save-import.rejected-<日期-时间>`；只有 `Settings/` 的也算存档（手机上还没有游戏设置时导进来）。导到一半停下（比如手机空间不够）时，这一次已经加进来的角色会再删掉，存档和导入之前完全一样，`save-import` 不改名，下次打开再导。手机上已有的角色想换成另一份，先在游戏里删掉手机上那个再导。
 
 ## 遇到问题
 
@@ -111,5 +120,7 @@ APK 与导入包不是同一版本时，App 会提示「导入包与这版 App �
 | 还没有导入游戏内容 | `android` 文件夹不在 `Download/S2X/D2R Mobile/android`，或没拷全 |
 | 导入包与这版 App 不配套 | 用与 APK 同一版本的源码重做第一步 |
 | 导入没有完成 | 多半是手机空间不够，腾出约 1 GB 再打开 |
+
+在游戏里遇到问题要反馈时，打开暂停菜单点 **分享诊断日志**：App 打出一个文本文件，里面是机型、安卓版本、App 版本，以及游戏本局与上一局的日志，然后弹出安卓的分享面板，发出去或存下来都行。文件里没有存档、账号或位置。贴出来之前先看一眼。
 
 想自己从源码编 APK、或了解安卓版的源码结构，见 [dm/android/README.zh-CN.md](../dm/android/README.zh-CN.md)。

@@ -711,11 +711,10 @@ static BOOL touch_done(UITouch *t) { UITouchPhase ph=t.phase; return ph==UITouch
             // 按下 / 移动 / 抬起都取事件这一刻的时间（同 tick 的时钟）：面板开着时显示节拍降到 2 次 / 秒，原先取「上一拍的时刻」，0.12 秒的点按会被量成 0.5 秒、不算点按（点页签不切）
             // 即使没有最后一次移动事件，抬起位置也可能变化；换组键滑出后仍要取消。
             // Press / move / lift all take the time of the event itself (same clock as tick): with a panel open the display link drops to 2 per second, and previously "the time of the previous display-link tick" was used, so a 0.12-second tap was measured as 0.5 seconds and not counted as a tap (tapping a tab did not switch)
-            unsigned qtp=_controls.portal_tp_seq, town=_controls.portal_town_seq;
+            unsigned qtp=_controls.portal_tp_seq;
             if(_controls.finger[i].target==DM_TC_SWAP || _controls.finger[i].target==DM_TC_PORTAL) { CGPoint ep=[t locationInView:self];dm_tc_move_at(&_controls,i,ep.x,ep.y,CACurrentMediaTime()); }
             if(_pendFire) dm_tc_end_at(&_controls,i,_pendEndTime); else dm_tc_end_at(&_controls,i,CACurrentMediaTime()); _slot[i]=nil; slot=i;
             if(_controls.portal_tp_seq!=qtp) { dm_quicktp_request(); LOG("前端：二合一钮短按 → 传送一次"); }
-            if(_controls.portal_town_seq!=town) { dm_world_portal_home_request(); LOG("前端：二合一钮长按拖出 → 回城并自动进入新蓝门"); }
             // 加点用手势不用按钮：第一下点技能图标 / 属性「+」= 选中（光标过去、出说明），同一个再点一下 = 加 1 点；换目标重新从选中开始
             // Spend points with a gesture, not a button: the first tap on a skill icon / stat "+" = select (cursor moves there, tooltip appears); tapping the same one again = add 1 point; changing target starts over from select
             if(_controls.tap_move_seq!=tm) { uint32_t hid=dm_ui_hit_id();

@@ -22,6 +22,7 @@ typedef struct {
     float joy_x, joy_y, joy_radius;   /* 没按时底盘的显示位置（静止位）与底盘半径 | where the base is shown while not pressed (rest position), and the base radius */
     float joy_zone_r, joy_zone_t, joy_min_x, joy_max_y;   /* 起摇杆区的右界与上界（左与下到屏幕边）；按下后底盘圆心的夹回界：x 不小于、y 不大于（只为底盘整圈画在屏内：屏幕边 + 半径 + 8） | right and upper bounds of the stick-start zone (left and bottom reach the screen edges); clamp bounds for the base centre once pressed: x not less than, y not greater than (only so that the whole base is drawn on screen: screen edge + radius + 8) */
     dm_tc_target swap;   /* 技能组切换键：本地开关，不直接发按键 | Skill set switch key: a local toggle; does not send a key directly */
+    dm_tc_target orb_life, orb_mana;   /* 底栏两侧的血球 / 魔法球（不是按键目标）：游戏态在球上点一下 = 自动喝腰带里的红 / 蓝药，没有就喝紫药；拖动仍起摇杆（只在松手时按「没拖动」判） | The life / mana orbs on both sides of the bottom bar (not key targets): in game state a tap on the orb auto-drinks a red / blue potion from the belt, or a purple one when there is none; dragging still starts the stick (judged at release as "did not drag") */
     dm_tc_target diff;   /* 底部 UI v4 第 0 格难度：点开 / 收起 1–8 选择条，不发按键 | Bottom UI v4 cell 0 difficulty: tap to open / collapse the 1–8 selector bar; sends no key */
     dm_tc_target pick[8];   /* 选择条 8 格（第 i 格 = 人数档 i+1），在七格上方 | The selector bar's 8 cells (cell i = player-count level i+1), above the seven cells */
 } dm_tc_layout;
@@ -33,7 +34,7 @@ typedef struct {
     int aim_cancelled;
     int key_down; double key_down_s;   /* 技能钮：键是否已按下过、几时按下的（按下后先等判定时间，见 update） | Skill button: whether the key has gone down and when (after press, first wait the decision time, see update) */
     double start_time_s;
-    int portal_tp, portal_armed, portal_moved_early;   /* 二合一钮：短按传送；原地长按后拖出才回城 | Dual-use button: short tap Teleport; hold in place then drag out for Town Portal */
+    int portal_tp, portal_armed, portal_moved_early;   /* 二合一钮：短按（不到 1 秒）传送；原地按住满 DM_TC_PORTAL_HOLD_S（1 秒）自动回城，不用再拖出。portal_armed = 已经触发过回城（松手不再传送）；portal_moved_early = 满 1 秒前就滑出了（取消，不传送也不回城） | Dual-use button: a short tap (under 1 second) Teleports; holding in place for DM_TC_PORTAL_HOLD_S (1 second) opens the town portal by itself, no drag needed. portal_armed = the town portal already fired (the release no longer Teleports); portal_moved_early = slid out before the 1 second was up (cancelled: neither Teleport nor town portal) */
     int pointer_dragged, pointer_long;
     /* 界面连续手势（鼠标点击模式、起手不在物品区也不在面板外、位移过阈值时按起始方向定型，定型后不变）：1 = 纵向拖（滚动），2 = 横向拖（滑块）。
        手势层只定型，前端看到后把起手点与当前点转给宿主（dm_ui_drag_*），滚动 / 滑块由宿主按游戏自己的命中去做
@@ -219,6 +220,7 @@ int dm_tc_belt_outside(const dm_tc_state *state, float x, float y);
 #define DM_TC_KEY_MIN_S 0.035       /* 技能键至少按住这么久（约 2 帧）；不够的松手时补成脉冲，保证游戏读到 | A skill button is held at least this long (about 2 frames); a shorter one is made up as a pulse on release to guarantee the game reads it */
 #define DM_TC_JOY_RESUME_S 0.35   /* 摇杆那根手指被系统取消后，这么久之内在原处附近重新落下的手指接着当摇杆（不要求落在底座附近） | after the joystick finger is cancelled by the system, a finger landing again near the same spot within this long continues as the joystick (landing near the base is not required) */
 #define DM_TC_JOY_GRAB_K 1.5f   /* 摇杆那根手指被系统取消后重新落下：离原处这么多倍底盘半径之内才接着当摇杆 | after the stick finger is cancelled by the system and touches down again: it continues as the stick only within this many base radii of the original place */
+#define DM_TC_PORTAL_HOLD_S 1.0   /* 二合一钮按住这么久 = 回城（短按仍是传送） | holding the dual-use button this long = town portal (a short tap is still Teleport) */
 #define DM_TC_ZL_LEAD_S 0.17   /* 修饰键领先主键的时间（约 10 帧；同一帧按下游戏只认主键） | Time the modifier key leads the main key (about 10 frames; pressed in the same frame, the game only recognizes the main key) */
 #define DM_TC_DOUBLE_TAP_S 0.40   /* 两次单击间隔上限 | Upper limit of the interval between two single taps */
 #define DM_TC_HOLD_USE_S 0.60     /* 「按住」动作的按住时长：Mac 宿主实测 0.25 s 只捡起、0.45 s 打开魔盒 | Hold duration of the "hold" action: measured on the Mac host, 0.25 s only picks up, 0.45 s opens the cube */

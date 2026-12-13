@@ -1,7 +1,19 @@
 #include "dm_touch_controls.h"
 #include "../../host/dm_input.h"
+#include "../../host/dm_custom.h"
+#include "../../host/dm_actions.h"
+#include "../../host/dm_world.h"
 #include <math.h>
 #include <string.h>
+
+// 单元测试直接编译这一层、不带宿主 dm_custom.c / dm_actions.c：给空弱定义（产品里被强定义覆盖）。返回 1 = 按缺省「轻推摇杆步行」开，
+// 摇杆幅度仍按手指深浅，原来的摇杆用例逐值不变；喝药请求在测试里由 t_touch_controls.c 的强定义接管
+// The unit tests compile this layer directly without the host's dm_custom.c / dm_actions.c: empty weak definitions (the product's strong ones override them).
+// Returning 1 = the default "walk on a light stick push" is on, so the stick magnitude still follows the finger and the existing joystick tests keep their values;
+// the drink request is taken over by the strong definition in t_touch_controls.c
+__attribute__((weak)) int dm_custom_get(const char *key) { (void)key; return 1; }
+__attribute__((weak)) void dm_belt_drink(int kind) { (void)kind; }
+__attribute__((weak)) void dm_world_portal_home_request(void) {}
 
 #include <stdatomic.h>
 #define DM_TC_POINTER_MOVE_PT 10.0f
@@ -70,6 +82,12 @@ void dm_tc_layout_make(dm_tc_layout *l, float width, float height) {
     float u = l->height / 1320.0f;
     for (int i = 0; i < 5; ++i)
         l->target[DM_TC_BELT1+i] = (dm_tc_target){l->width/2+(1090+120*cell[i]-1434)*u, 1241.5f*u, 57*u, bottom[i]};
+    /* 底栏两侧的血球 / 魔法球：效果图里球心 x = 949 / 1831（数值文字左右锚点、中线 1390）、y = 1241.5、半径 78（hud_v4_design.py 的 BR / ui.json 的 vital）。
+       按屏幕高度换算，与底栏同一个 u。球不是按键目标：只在松手时判「点在球上且没拖动」→ 自动喝药（见 dm_tc_end_at）
+       The life / mana orbs on both sides of the bottom bar: in the mock their centers are x = 949 / 1831 (the left / right anchors of the value texts, centerline 1390), y = 1241.5, radius 78 (BR in hud_v4_design.py / vital in ui.json).
+       Converted by screen height with the same u as the bottom bar. The orbs are not key targets: only a release over an orb without dragging counts → auto-drink (see dm_tc_end_at) */
+    l->orb_life = (dm_tc_target){l->width/2+(949-1434)*u, 1241.5f*u, 78*u, 0};
+    l->orb_mana = (dm_tc_target){l->width/2+(1831-1434)*u, 1241.5f*u, 78*u, 0};
     { const dm_tc_target *s4 = &l->target[DM_TC_SKILL4]; l->target[DM_TC_PORTAL] = (dm_tc_target){s4->x, s4->y-s4->r-12*k-26*k, 26*k, 0}; }
     // 小尺寸平板窗口：传送门放在技能三上方，避开右上角地图按钮。
     // Small tablet windows: put the portal above skill 3, clear of the top-right map control.
@@ -85,7 +103,7 @@ void dm_tc_layout_make(dm_tc_layout *l, float width, float height) {
     float px=portal->x-main_x,py=portal->y-main_y,cs=cosf(.46f),sn=sinf(.46f);
     l->swap=(dm_tc_target){main_x+px*cs+py*sn,main_y-px*sn+py*cs,22*k,0};
     if (g_swap_above) l->swap=(dm_tc_target){main_x-124*k,main_y-114*k,22*k,0};
-    /* 底栏外侧是血 / 蓝球；球不是输入目标。 | Outside the bottom bar are the life / mana orbs; the orbs are not input targets. */
+    /* 底栏外侧是血 / 蓝球：不是按键目标，但游戏态在球上点一下（松手时没拖动）= 自动喝腰带里的红 / 蓝药，见 orb_at / dm_tc_end_at | Outside the bottom bar are the life / mana orbs: they are not key targets, but in game state a tap on one (released without dragging) auto-drinks a red / blue potion from the belt; see orb_at / dm_tc_end_at */
     /* 左摇杆是浮动底盘：左下「起摇杆区」里手指落在哪，底盘圆心就落在哪，松手回静止位。
        静止位：圆心离安全区左界 90（底盘半径 60 + 30）、不小于 120，离屏幕底 115——只是没按时画在哪。
        起摇杆区：屏宽的左 40% × 屏高的下 55%（左与下到屏幕边：拇指压在刘海那一条上也算）；区里我们的圆钮 / 腰带格、原版界面上可点的东西各自优先。
@@ -130,6 +148,18 @@ static int aim_dir(const dm_tc_state *s, const dm_tc_finger *f, float *ux, float
 static int inside_map_cancel(const dm_tc_state *s, const dm_tc_finger *f) {
     const dm_tc_target *map = &s->layout.target[DM_TC_MAP];
     return map->r > 0 && fabsf(f->x-map->x) <= map->r && fabsf(f->y-map->y) <= map->r;
+}
+
+/* 这个点是否在底栏两侧的血球 / 魔法球上：1 = 血球（喝红药，没有就紫药）/ 2 = 魔法球（喝蓝药，没有就紫药）/ 0 = 都不是。
+   只在松手那一刻判（见 dm_tc_end_at）：从球上起手拖动仍是摇杆，只有没拖动的一下才喝药
+   Whether this point is on the life / mana orb beside the bottom bar: 1 = life orb (drink a red potion, or purple when there is none) / 2 = mana orb
+   (blue, or purple when there is none) / 0 = neither. Only judged at release (see dm_tc_end_at): dragging from an orb still starts the stick,
+   and only a release without dragging drinks */
+static int orb_at(const dm_tc_state *s, float x, float y) {
+    const dm_tc_target *o = &s->layout.orb_life;
+    if (o->r > 0 && hypotf(x - o->x, y - o->y) <= o->r) return 1;
+    o = &s->layout.orb_mana;
+    return o->r > 0 && hypotf(x - o->x, y - o->y) <= o->r ? 2 : 0;
 }
 
 static int g_iso_fix = 1;
@@ -236,6 +266,7 @@ static void update(dm_tc_state *s) {
     float dead = 6 * in_k;
     if (distance <= dead || radius <= dead) return;
     float strength = fminf(1, (distance-dead)/(radius-dead));
+    if (!dm_custom_get("touch_walk")) strength = 1;   /* 自定义页「轻推摇杆步行」关掉：幅度一律拉满（方向不变）= 不论推多浅都跑 | with the Custom page's "walk on a light stick push" turned off, the magnitude is always full (same direction) = any push runs */
     /* 斜向预修正：原版把摇杆做纯 45° 旋转成世界方向、不补偿等距画面的 2:1，人实际走的屏幕角 = atan(tan(摇杆角) / 2)（推 45° 走 26.6°）。
        手柄玩家看不见摇杆和画面的对应，触屏上手指画的就是屏幕方向，所以送值前把纵向放大 2 倍再缩回原幅度：屏幕角 = 手指角，推多深不变。
        只动游戏态的移动摇杆（导航态没有摇杆值；技能方向走右轴，不经这里）
@@ -549,12 +580,10 @@ void dm_tc_move_at(dm_tc_state *s, int slot, float x, float y, double now_s) {
     f->x = x;
     f->y = y;
     if (f->target == DM_TC_PORTAL && f->portal_tp && !f->portal_armed) {
-        float d = hypotf(x-f->aim_origin_x, y-f->aim_origin_y);
-        if (d > 10 * scale_for(&s->layout)) {
-            if (!f->portal_moved_early && now_s-f->start_time_s >= 0.5) f->portal_armed = 1;
-            else f->portal_moved_early = 1;
-        }
-        else if (!f->portal_moved_early && now_s-f->start_time_s >= 0.5) f->portal_armed = 1;
+        /* 二合一钮：满 1 秒前滑出按钮外（半径 + 8） = 取消长按（既不是传送，也不回城）；按钮内的手抖不算滑出。满 1 秒由 dm_tc_tick 触发回城
+           dual-use button: sliding outside the button (radius + 8) before the full second cancels the hold (neither Teleport nor town portal); finger jitter inside the button does not count. The full second fires the town portal in dm_tc_tick */
+        const dm_tc_target *p = &s->layout.target[DM_TC_PORTAL];
+        if (hypotf(x-f->aim_origin_x, y-f->aim_origin_y) > p->r + 8 * scale_for(&s->layout)) f->portal_moved_early = 1;
     }
     if (pointer_finger(s, f)) {
         float distance = hypotf(f->x-f->aim_origin_x, f->y-f->aim_origin_y);
@@ -602,8 +631,8 @@ void dm_tc_end_at(dm_tc_state *s, int slot, double now_s) {
             const dm_tc_target *p = &s->layout.target[DM_TC_PORTAL];
             float travel = hypotf(done.x-done.aim_origin_x, done.y-done.aim_origin_y);
             float outside = hypotf(done.x-p->x, done.y-p->y);
-            if (done.portal_armed && outside > p->r + 8 * scale_for(&s->layout)) ++s->portal_town_seq;
-            else if (!done.portal_moved_early && now_s-done.start_time_s < 0.5 && travel <= 10 * scale_for(&s->layout) && outside <= p->r) ++s->portal_tp_seq;
+            if (!done.portal_armed && !done.portal_moved_early && now_s-done.start_time_s >= DM_TC_PORTAL_HOLD_S) { ++s->portal_town_seq; dm_world_portal_home_request(); }   /* 掉帧时 tick 没跑到：松手时已满 1 秒，补触发回城 | the tick did not run due to dropped frames: 1 second was already up at release, fire the town portal now */
+            else if (!done.portal_armed && !done.portal_moved_early && now_s-done.start_time_s < DM_TC_PORTAL_HOLD_S && travel <= 10 * scale_for(&s->layout) && outside <= p->r) ++s->portal_tp_seq;   /* 不到 1 秒的原地短按 = 传送 | an in-place short tap under 1 second = Teleport */
         }
         s->finger[slot]=(dm_tc_finger){.target=DM_TC_NONE};
         for(int i=0;i<DM_TC_MAX_TOUCH;i++)if(s->finger[i].active && s->finger[i].target==DM_TC_PORTAL) {update(s);return;}
@@ -698,9 +727,11 @@ void dm_tc_end_at(dm_tc_state *s, int slot, double now_s) {
         else if (s->belt_rows > 1 && up < -th) s->belt_request = 2;
         else if (fabsf(dx) <= th && fabsf(up) <= th) belt_fire(s, 0x10 | (done.target - DM_TC_BELT1));
     }
-    if (done.active && !s->navigation_mode && !done.cam_drag && (done.target == DM_TC_NONE || done.target == DM_TC_JOYSTICK) && now_s - done.start_time_s < DM_TC_POINTER_TAP_S &&   /* 起摇杆区里很快原地松开的那一下兼作点击 | a quick release in place inside the stick-start zone doubles as a tap */
+    if (done.active && !s->navigation_mode && !done.cam_drag && (done.target == DM_TC_NONE || done.target == DM_TC_JOYSTICK) &&
         hypotf(done.x - done.aim_origin_x, done.y - done.aim_origin_y) <= DM_TC_POINTER_MOVE_PT * scale_for(&s->layout)) {
-        s->world_tap_x = done.aim_origin_x; s->world_tap_y = done.aim_origin_y; ++s->world_tap_seq;   /* 点游戏世界 | Tap the game world */
+        int orb = orb_at(s, done.aim_origin_x, done.aim_origin_y);
+        if (orb) dm_belt_drink(orb);   /* 点在血球 / 魔法球上：自动喝腰带里的红 / 蓝药，没有就喝紫药（拖动仍起摇杆，这里只判没拖动的） | tapped the life / mana orb: auto-drink a red / blue potion from the belt, or purple when there is none (dragging still starts the stick; only a release without dragging reaches here) */
+        else if (now_s - done.start_time_s < DM_TC_POINTER_TAP_S) { s->world_tap_x = done.aim_origin_x; s->world_tap_y = done.aim_origin_y; ++s->world_tap_seq; }   /* 点游戏世界 | Tap the game world */
     }
     s->finger[slot] = (dm_tc_finger){.target=DM_TC_NONE};
     if (slot == s->joy_slot) {
@@ -722,8 +753,10 @@ void dm_tc_tick(dm_tc_state *s, double now_s) {
     s->last_time_s = now_s;
     for (int i = 0; i < DM_TC_MAX_TOUCH; i++) {
         dm_tc_finger *f = &s->finger[i];
-        if (f->active && f->target == DM_TC_PORTAL && f->portal_tp && !f->portal_armed && !f->portal_moved_early &&
-            now_s-f->start_time_s >= 0.5 && hypotf(f->x-f->aim_origin_x, f->y-f->aim_origin_y) <= 10 * scale_for(&s->layout)) f->portal_armed = 1;
+        if (f->active && !s->navigation_mode && f->target == DM_TC_PORTAL && f->portal_tp && !f->portal_armed && !f->portal_moved_early &&
+            now_s-f->start_time_s >= DM_TC_PORTAL_HOLD_S) {
+            f->portal_armed = 1; ++s->portal_town_seq; dm_world_portal_home_request();   /* 按住满 1 秒 = 回城（不用拖出）；松手不再传送 | held for 1 second = town portal (no drag needed); the release no longer Teleports */
+        }
     }
     /* 补发不许盖掉在发的脉冲（腰带喝药等）：在发就等；那个脉冲收回时（dm_tc_pulse_end）把补发时刻推到 ZL 再领先满 DM_TC_ZL_LEAD_S 之后（原先到点直接覆盖，腰带那下没了） | The make-up send must not overwrite a pulse being sent (belt potion, etc.): wait while one is being sent; when that pulse is released (dm_tc_pulse_end), push the make-up time to after ZL has again led for a full DM_TC_ZL_LEAD_S (it used to overwrite directly when due, and the belt press was lost) */
     if (s->belt_gap_cell && now_s >= s->belt_gap_at && !s->pulse_button) { uint64_t btn = s->layout.target[DM_TC_BELT1 + (s->belt_gap_cell & 0xf)].button; s->belt_gap_cell = 0;

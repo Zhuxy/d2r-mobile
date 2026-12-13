@@ -423,6 +423,7 @@ static const struct { const char *k, *zh, *en, *es, *mx, *pt, *ru, *ko; } k_dm_i
     { "dmCustomScale3dMidHint", "缺省的清晰度，流畅与清楚兼顾", "The default: smooth and reasonably sharp", "La predeterminada: fluida y bastante nítida", "La predeterminada: fluida y bastante nítida", "O padrão: fluida e razoavelmente nítida", "По умолчанию: плавно и достаточно чётко", "기본값: 부드럽고 충분히 선명" },
     { "dmCustomScale3dFull", "3D 清晰度 100%（清晰）", "3D resolution 100% (sharp)", "Resolución 3D 100% (nítida)", "Resolución 3D 100% (nítida)", "Resolução 3D 100% (nítida)", "3D-разрешение 100% (чётко)", "3D 해상도 100% (선명)" },
     { "dmCustomScale3dFullHint", "画面最清楚，发热和耗电更多", "Sharpest picture, more heat and battery use", "Imagen más nítida, más calor y batería", "Imagen más nítida, más calor y batería", "Imagem mais nítida, mais calor e bateria", "Чётче всего, больше нагрев и расход", "가장 선명, 발열·배터리 증가" },
+    { "dmCustomTouchWalk", "轻推摇杆步行", "Walk on a light drag", "Andar con toque suave", "Andar con toque suave", "Andar com toque leve", "Шаг при лёгком наклоне", "살짝 밀면 걷기" },
     { "dmDoorRift", "大秘境", "Greater Rift", "Grieta superior", "Grieta mayor", "Fenda Maior", "Великий рифт", "그레이터 리프트" },
     { "dmDoorRiftTown", "回城", "Return to Town", "Volver a la ciudad", "Volver a la ciudad", "Voltar à Cidade", "Портал в город", "마을로" },
     { "dmDoorBossRush", "Boss 连战", "Boss Rush", "Ronda de jefes", "Ronda de jefes", "Corrida de Chefes", "Босс-раш", "보스 러시" },

@@ -9,6 +9,15 @@ static int checks, cases;
 #define NEAR(a,b,e) CHECK(fabs((double)(a)-(double)(b)) <= (e))
 #define RUN(f) do { int before = checks; f(); ++cases; printf("PASS %s (%d checks)\n", #f, checks-before); } while (0)
 
+/* 自定义页「轻推摇杆步行」：测试里替宿主 dm_custom.c 的强定义（手势层里是弱定义，缺省 1）
+   The Custom page's "walk on a light stick push": the test's strong definition replacing the host's dm_custom.c (weak in the gesture layer, default 1) */
+static int g_walk_opt = 1;
+int dm_custom_get(const char *key) { (void)key; return g_walk_opt; }
+
+/* 血球 / 魔法球喝药请求（手势层里是弱定义）：记下最后一次的 kind 与次数 | the life / mana orb drink request (weak in the gesture layer): record the last kind and the count */
+static int g_drink, g_drinks;
+void dm_belt_drink(int kind) { g_drink = kind; ++g_drinks; }
+
 static const uint64_t keys[DM_TC_COUNT] = {
     DM_BTN_A, DM_BTN_B, DM_BTN_X, DM_BTN_Y, DM_BTN_R, 0,   /* 回城钮不出按键：点下由宿主施放回城 | The town portal button emits no key: on tap the host casts town portal */
     DM_BTN_LEFT, DM_BTN_UP, DM_BTN_DOWN, DM_BTN_RIGHT, DM_BTN_PLUS, DM_BTN_MINUS
@@ -56,6 +65,11 @@ static void layout_at(float w, float h) {
     /* 回城钮（不在底栏）：技能弧最上面那颗（技能四）正上方的圆钮，同半径、间距 12 | Town portal button (not in the bottom bar): the round button directly above the topmost one on the skill arc (skill four), same radius, gap 12 */
     { dm_tc_target p=l.target[DM_TC_PORTAL], s4=l.target[DM_TC_SKILL4];
       NEAR(p.r,26*k,0.001); NEAR(p.x,s4.x,0.001); NEAR(p.y,s4.y-s4.r-12*k-p.r,0.001); }
+    /* 底栏两侧的血球 / 魔法球：球心在效果图 949 / 1831，y = 1241.5，半径 78；两者都不与底栏格重叠 | the life / mana orbs beside the bottom bar: centers at mock 949 / 1831, y = 1241.5, radius 78; neither overlaps a bottom-bar cell */
+    { float u=h/1320; dm_tc_target lo=l.orb_life, mo=l.orb_mana;
+      NEAR(lo.x,w/2+(949-1434)*u,0.01); NEAR(mo.x,w/2+(1831-1434)*u,0.01); NEAR(lo.y,1241.5f*u,0.01); NEAR(mo.y,1241.5f*u,0.01); NEAR(lo.r,78*u,0.001);
+      CHECK(lo.x-lo.r>=0 && mo.x+mo.r<=w && lo.y+lo.r<=h);
+      for (int c=0;c<4;c++) { dm_tc_target b=l.target[DM_TC_BELT1+c]; CHECK(hypotf(lo.x-b.x,lo.y-b.y)>lo.r+b.r && hypotf(mo.x-b.x,mo.y-b.y)>mo.r+b.r); } }
 }
 /* 难度格：第 0 格 = 腰带第 1 格左邻一个格距；点开选择条，选第 8 格 → diff_request=8 并收起；选择期间不发任何按键 | Difficulty cell: cell 0 = one cell pitch to the left of belt cell 1; tap to open the selector strip, select cell 8 → diff_request=8 and collapse; no key is sent during selection */
 static void difficulty_picker(void) {
@@ -637,10 +651,55 @@ static void belt_single_double(void) {
         dm_tc_tick(&s, t + 1); CHECK(s.belt_request == 0);
     }
 }
+/* 轻推摇杆步行（自定义键 touch_walk，缺省开）：开 = 原样，摇杆幅度跟着手指深浅（游戏自己推得浅就走）；
+   关 = 幅度一律拉满、方向不变，推得再浅也是跑步姿势。死区里仍为 0（点一下 / 原地停住不会变成移动）。
+   手柄与键盘不经这一层，不受影响
+   Walk on a light stick push (Custom key touch_walk, on by default): on = as before, the stick magnitude follows the finger (the game itself walks on a
+   shallow push); off = the magnitude is always full with the same direction, so even the lightest push runs. Inside the dead zone it is still 0 (a tap /
+   holding still does not turn into movement). Controller and keyboard do not go through this layer and are unaffected */
+static void touch_walk(void) {
+    dm_tc_state s; dm_tc_init(&s, 667, 375);
+    g_walk_opt = 1;
+    dm_tc_begin(&s, 0, 90, 275); dm_tc_move(&s, 0, 110, 275);   /* 20 点浅推 | a 20-point light push */
+    CHECK(s.lx > 0 && s.lx < DM_STICK_MAX);
+    dm_tc_end(&s, 0);
+    g_walk_opt = 0;   /* 关掉：浅推也拉满 | off: even a light push is full */
+    dm_tc_begin(&s, 0, 90, 275); dm_tc_move(&s, 0, 110, 275);
+    CHECK(s.lx == DM_STICK_MAX && s.ly == 0);
+    dm_tc_move(&s, 0, 90, 255); CHECK(s.lx == 0 && s.ly == DM_STICK_MAX);   /* 方向不变：往上推 = 向上满幅 | direction kept: pushing up = full upward */
+    dm_tc_move(&s, 0, 90 + 42.4264f, 275 - 42.4264f); CHECK(abs(s.lx - 14654) <= 2 && abs(s.ly - 29308) <= 2);   /* 斜向仍按原修正：满幅 (1,2)/√5 | diagonal keeps the usual correction: full (1,2)/sqrt(5) */
+    dm_tc_end(&s, 0);
+    dm_tc_begin(&s, 0, 90, 275); dm_tc_move(&s, 0, 95, 275); CHECK(s.lx == 0 && s.ly == 0); dm_tc_end(&s, 0);   /* 死区内仍是 0 | still 0 inside the dead zone */
+    g_walk_opt = 1;   /* 后面的用例按缺省 | later cases use the default */
+}
+/* 底栏两侧血球 / 魔法球：点一下（没拖动）→ 请宿主从腰带里喝红 / 蓝药（没有就紫药）；从球上拖动仍是摇杆；面板态不喝。
+   球的位置按效果图：956×440 时血球圆心 (316.33, 413.83)、魔法球 (610.33, 413.83)，半径 26
+   The life / mana orbs beside the bottom bar: a tap (without dragging) asks the host to drink a red / blue potion from the belt (purple when there is
+   none); dragging from an orb still starts the stick; nothing in panel state. Orb positions from the mock: at 956x440 the life orb center is
+   (316.33, 413.83) and the mana orb (610.33, 413.83), radius 26 */
+static void orb_potions(void) {
+    dm_tc_state s; dm_tc_init(&s, 956, 440);
+    NEAR(s.layout.orb_life.x, 316.333f, 0.01); NEAR(s.layout.orb_life.y, 413.833f, 0.01); NEAR(s.layout.orb_life.r, 26, 0.001);
+    NEAR(s.layout.orb_mana.x, 610.333f, 0.01); NEAR(s.layout.orb_mana.y, 413.833f, 0.01); NEAR(s.layout.orb_mana.r, 26, 0.001);
+    g_drinks = g_drink = 0; unsigned wt = s.world_tap_seq;
+    dm_tc_begin_at(&s, 0, s.layout.orb_life.x, s.layout.orb_life.y, 1.0); dm_tc_end_at(&s, 0, 1.08);
+    CHECK(g_drinks == 1 && g_drink == 1 && s.world_tap_seq == wt);   /* 血球单击 = 喝红 / 紫，不再算点世界 | life orb tap = red / purple drink, no longer a world tap */
+    dm_tc_begin_at(&s, 0, s.layout.orb_mana.x, s.layout.orb_mana.y, 2.0); dm_tc_end_at(&s, 0, 2.08);
+    CHECK(g_drinks == 2 && g_drink == 2);
+    /* 按住一会儿再松（没拖动）也喝 | held for a while then released (without moving) also drinks */
+    dm_tc_begin_at(&s, 0, s.layout.orb_life.x, s.layout.orb_life.y, 3.0); dm_tc_end_at(&s, 0, 4.5);
+    CHECK(g_drinks == 3 && g_drink == 1);
+    /* 从血球上起手拖动：起摇杆、不喝 | dragging from the life orb starts the stick and does not drink */
+    dm_tc_begin_at(&s, 0, s.layout.orb_life.x, s.layout.orb_life.y, 5.0); dm_tc_move_at(&s, 0, s.layout.orb_life.x + 60, s.layout.orb_life.y, 5.05);
+    CHECK(s.joy_slot == 0 && s.lx == DM_STICK_MAX); dm_tc_end_at(&s, 0, 5.1); CHECK(g_drinks == 3);
+    /* 面板态：点在球的位置也不喝 | panel state: a tap at the orb does not drink */
+    dm_tc_set_navigation_mode(&s, 1); dm_tc_begin_at(&s, 0, s.layout.orb_mana.x, s.layout.orb_mana.y, 6.0); dm_tc_end_at(&s, 0, 6.08);
+    CHECK(g_drinks == 3);
+}
 int main(void) {
     RUN(layout_667); RUN(layout_812); RUN(layout_956); RUN(layout_1024); RUN(layout_ipad169); RUN(layout_pixels); RUN(small_layout); RUN(difficulty_picker);
     RUN(hit_edges); RUN(key_hold_and_ownership); RUN(two_fingers_same_key); RUN(joystick_deadzone); RUN(joystick_clamp_956);
-    RUN(joystick_axes); RUN(joystick_plus_skills); RUN(no_auto_handoff); RUN(background_no_key);
+    RUN(joystick_axes); RUN(joystick_plus_skills); RUN(no_auto_handoff); RUN(background_no_key); RUN(touch_walk); RUN(orb_potions);
     RUN(circles_before_joystick); RUN(cancel_and_resize); RUN(deferred_skill_vs_belt); RUN(held_skill2_vs_belt); RUN(belt_single_double); RUN(no_ui_drag_outside_modal); RUN(invalid_slots_and_repeated_begin); RUN(all_slots_hold); RUN(enabled_targets); RUN(ui_scene_messages);
     RUN(pointer_tap); RUN(world_tap); RUN(pointer_outside_close); RUN(scene_dialog_only); RUN(pointer_item_tap); RUN(pointer_stack_tap); RUN(pointer_over_disabled_target); RUN(ui_drag_typing); RUN(pointer_drag_out); RUN(pointer_drag); RUN(pointer_long); RUN(pointer_long_then_drag); RUN(pointer_long_seq); RUN(pointer_shop_drag); RUN(pointer_control_hit); RUN(pointer_game_mode); RUN(pointer_pulse_queue); RUN(safe_insets); RUN(swap_key); RUN(skill_cluster_clearance);
     RUN(belt_expand);

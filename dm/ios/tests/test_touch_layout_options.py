@@ -71,6 +71,7 @@ for voice in (False, True):
     assert defaults[keys.index('spawn_rate')] == 1
     assert defaults[keys.index('bright')] == 2
     assert defaults[keys.index('scale3d')] == 1
+    assert defaults[keys.index('touch_walk')] == 1
 os.environ.pop('MOVIE_FFMPEG'); layout = importlib.reload(layout)
 # 安卓导入包（DM_OVERLAY_NO_ICLOUD=1）：没有 iCloud 那一行，下一行顶到它原来的位置；键表照旧含 icloud（与宿主同序）
 # Android import pack (DM_OVERLAY_NO_ICLOUD=1): no iCloud row, the next row moves up to its place; the key list still contains icloud (same order as the host)
@@ -83,11 +84,11 @@ assert [k for k, _ in layout._CUSTOM_ALL] == all_keys
 assert 'TouchCustom_scale3d_full' in out
 os.environ.pop('DM_OVERLAY_NO_ICLOUD'); layout = importlib.reload(layout)
 assert 'TouchCustom_icloud' in layout._custom_page('"name": "VideoOptionsPanel", "name": "OptionsTable"')[0]
-# Mac App（DM_OVERLAY_MAC）：没有 3D 清晰度那一行，iCloud 行还在；键表不变
-# Mac App (DM_OVERLAY_MAC): no 3D resolution row, the iCloud row is still there; the key list is unchanged
+# Mac App（DM_OVERLAY_MAC）：没有 3D 清晰度 / 轻推摇杆步行那两行，iCloud 行还在；键表不变
+# Mac App (DM_OVERLAY_MAC): no 3D resolution / walk-on-light-drag rows, the iCloud row is still there; the key list is unchanged
 os.environ['DM_OVERLAY_MAC'] = '1'; layout = importlib.reload(layout)
 out = layout._custom_page('"name": "VideoOptionsPanel", "name": "OptionsTable"')[0]
-assert 'TouchCustom_scale3d' not in out and 'dmCustomScale3d' not in out and 'TouchCustom_icloud' in out
+assert 'TouchCustom_scale3d' not in out and 'dmCustomScale3d' not in out and 'TouchCustom_touch_walk' not in out and 'dmCustomTouchWalk' not in out and 'TouchCustom_icloud' in out
 assert [k for k, _ in layout._CUSTOM_ALL] == all_keys
 os.environ.pop('DM_OVERLAY_MAC'); layout = importlib.reload(layout)
 host = host_src

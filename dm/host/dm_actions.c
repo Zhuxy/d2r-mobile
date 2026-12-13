@@ -62,6 +62,20 @@ static _Atomic int g_beltx = -1, g_belt_state;   // 待执行的展开 / 收起�
 void dm_belt_expand(int on) { atomic_store(&g_beltx, on ? 1 : 0); }
 static _Atomic int g_belt_use;
 void dm_belt_use(int col, int row) { if (col >= 0 && col < 4 && row >= 0 && row < 4) atomic_store(&g_belt_use, 1 + row * 4 + col); }
+// 触屏血球 / 魔法球：1 = 喝红药（没有红药就紫药）/ 2 = 喝蓝药（没有就紫药）。生产者只加计数，游戏主线程一帧取一个，连点不丢。
+// 选哪一格：同类里格号最小的（row * 4 + col，底排优先、同排从左到右），与原版按腰带键先喝底排一致
+// Touchscreen life / mana orb: 1 = drink a red potion (purple when there is no red) / 2 = blue (purple when there is no blue). Producers only bump a
+// counter and the game main thread takes one per frame, so rapid taps are not lost. Which cell: the smallest cell number among the right kind
+// (row * 4 + col, bottom row first, left to right within a row), the same as the original belt key drinking the bottom row first
+static _Atomic unsigned g_belt_drink[2];
+void dm_belt_drink(int kind) { if (kind == 1 || kind == 2) { unsigned n = atomic_load(&g_belt_drink[kind - 1]); if (n < 8) atomic_fetch_add(&g_belt_drink[kind - 1], 1); } }
+static int potion_kind(uint32_t c) {   // 1 红 hp1–hp5 / 2 蓝 mp1–mp5 / 3 紫 rvs·rvl / 0 别的 | 1 red hp1-hp5 / 2 blue mp1-mp5 / 3 purple rvs/rvl / 0 other
+    int c2 = c >> 16 & 0xff;
+    if ((c & 0xffff) == 0x7068 && c2 >= '1' && c2 <= '5') return 1;
+    if ((c & 0xffff) == 0x706d && c2 >= '1' && c2 <= '5') return 2;
+    if ((c & 0xffffff) == 0x737672 || (c & 0xffffff) == 0x6c7672) return 3;
+    return 0;
+}
 void dm_belt_use_merc(int col, int row) { if (col >= 0 && col < 4 && row >= 0 && row < 4) atomic_store(&g_belt_use, 0x100 | (1 + row * 4 + col)); }   // 腰带双击展开后上面几排：手柄没有这几格的键，走下面 g_use 的原版喂雇佣兵分支 | the upper rows after the belt is expanded by double-tap: the controller has no button for these cells, so go through the original game's feed-mercenary branch of g_use below
 static _Atomic int g_use_merc;   // 这一次 g_use 指定喂雇佣兵（腰带双击）：雇佣兵不在 / 已死 / 这瓶不能喂 = 不喂也不自己喝 | this time g_use is designated to feed the mercenary (belt double-tap): mercenary absent / dead / this bottle cannot be fed = neither feed nor drink it oneself
 int dm_belt_rows(int *expanded) { int v = atomic_load(&g_belt_state); if (expanded) *expanded = v >> 8 & 1; return v & 0xff; }
@@ -887,6 +901,18 @@ void dm_actions_pump(void) {
     // Use item: main+0x3c0098(item, mask 3) -- the common end point of the controller version's inventory cell "hold confirm" (0x3cfc34 → 0x3cfdb4) and the keyboard-and-mouse right-click on an item (0x3b55c0 → 0x3b574c); it builds and sends the 0x26 packet itself;
     // this does not go through the long-press detection, so there is no delay of about 0.4 seconds. The three extra conditions the original outer layer blocks on are blocked here too: the player exists, player state [+0xc] ≠ 0x11, nothing held in hand (main+0x2aa7c0() == 0); whether it can be used is decided by the original 0x3bff70(item, 3)
     // Drinking from a belt cell: an item in the belt has container number 2 ([+0xc]), and its cell is at +0x10 of the position record (+0x38): cell number = column + 4 × row
+    { int want = 0; for (int k = 0; k < 2 && !want; k++) { unsigned n = atomic_load(&g_belt_drink[k]); if (n && atomic_compare_exchange_weak(&g_belt_drink[k], &n, n - 1)) want = k + 1; }
+      if (want && pl) {   // 血球 / 魔法球点了一下：在腰带里找同类药（没有就紫药），喝格号最小的那一格 | the life / mana orb was tapped: find the same kind in the belt (purple when none), drink the smallest cell number
+        uint64_t inv = *(uint64_t *)(pl + 0x90), it = inv && *(uint32_t *)inv == 0x01020304 ? *(uint64_t *)(inv + 0x10) : 0;
+        int best[2] = { -1, -1 }, bcol[2] = { 0, 0 }, brow[2] = { 0, 0 }; uint32_t bcode[2] = { 0, 0 };
+        for (int n = 0; it && n < 512; n++) { uint64_t d = *(uint64_t *)(it + 0x10), pp = *(uint64_t *)(it + 0x38); if (!d) break;
+            if (*(uint32_t *)(it + 0xc) == 2 && pp) { uint32_t code = ((uint32_t (*)(uint64_t))(b + 0x570260))(it); int kd = potion_kind(code); int col = *(uint32_t *)(pp + 0x10), row = *(uint32_t *)(pp + 0x14), cell = col + 4 * row;
+                int slot = kd == want ? 0 : kd == 3 ? 1 : -1;
+                if (slot >= 0 && (best[slot] < 0 || cell < best[slot])) { best[slot] = cell; bcol[slot] = col; brow[slot] = row; bcode[slot] = code; } }
+            it = *(uint64_t *)(d + 0xb0); }
+        int slot = best[0] >= 0 ? 0 : best[1] >= 0 ? 1 : -1;
+        if (slot >= 0) { dm_belt_use(bcol[slot], brow[slot]); LOG("血球 / 魔法球：%s → 喝腰带第 %d 排第 %d 列的 %.3s", want == 1 ? "生命" : "法力", brow[slot], bcol[slot], (const char *)&bcode[slot]); }
+        else LOG("血球 / 魔法球：%s，腰带里没有%s药水，也没有紫药", want == 1 ? "生命" : "法力", want == 1 ? "红色" : "蓝色"); } }
     { int bu = atomic_exchange(&g_belt_use, 0), bm = bu >> 8 & 1; bu &= 0xff; if (bu && pl) { uint64_t inv = *(uint64_t *)(pl + 0x90), it = inv && *(uint32_t *)inv == 0x01020304 ? *(uint64_t *)(inv + 0x10) : 0; uint32_t uid = 0;
         for (int k = 0; it && k < 512 && !uid; k++) { uint64_t d = *(uint64_t *)(it + 0x10), pp = *(uint64_t *)(it + 0x38); if (!d) break;
             if (*(uint32_t *)(it + 0xc) == 2 && pp && (int)(*(uint32_t *)(pp + 0x10) + 4 * *(uint32_t *)(pp + 0x14)) == bu - 1) uid = *(uint32_t *)(it + 8); it = *(uint64_t *)(d + 0xb0); }
